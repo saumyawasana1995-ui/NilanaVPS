@@ -1,83 +1,96 @@
 # Nilana Panel
 
-Web panel for the Nilana VLESS server: dashboard (CPU / RAM / disk / network), users (add, renew, lock, delete,
-VLESS link + QR), per-user traffic, service log and restart, and one-click VPS updates. Python 3 standard library only, no extra packages.
+Optional web management panel for the Nilana VLESS server. It provides a dashboard (CPU, RAM, disk and network), VLESS user management (add, renew, lock, delete), links and QR codes, per-user traffic, service logs/restarts, maintenance scheduling and system/Xray updates.
 
-## Install (as root)
+The panel requires Nilana VLESS (`install-vless.sh`) and Python 3.8 or newer. It is not a standalone panel and does not manage the SSH/Dropbear/Stunnel stack. Do not install the VLESS and SSH/Stunnel stacks together on the same port 443.
 
-Put `install-vless.sh` and `install-panel.sh` in the same folder.
+## Ubuntu versions
 
-    bash install-panel.sh            # private: 127.0.0.1 only (recommended)
-    bash install-panel.sh --public   # HTTPS with a self-signed certificate on a random high port
+The VLESS installer lists Ubuntu 20.04, 22.04, 24.04 and 26.04, plus Debian 11 or newer. Ubuntu 20.04 is an older release and requires Ubuntu Pro/ESM for security maintenance after standard support ended. New installs should use a currently supported Ubuntu LTS; use the older versions only when needed and keep their security updates enabled. The panel installer checks for Python 3.8+ and depends on systemd.
 
-If your VLESS install is older, the panel installer runs `install-vless.sh --update` first (adds the traffic stats API;
-users and settings are kept).
+## Install commands
 
-Domain mode (trusted certificate, no browser warning):
+Run as root, or prefix commands with `sudo`. First install VLESS, then install the panel:
 
-    bash install-panel.sh --domain nilana.ddns.net --email you@example.com
+```bash
+curl -fsSLo install-vless.sh https://raw.githubusercontent.com/saumyawasana1995-ui/NilanaVPS/main/install-vless.sh
+sudo bash install-vless.sh
 
-The domain's A record must already point to the VPS, and TCP 80 must be free and allowed in the cloud firewall
-(Let's Encrypt uses it to issue and renew the certificate). The panel is then at https://nilana.ddns.net:8443.
+curl -fsSLo install-panel.sh https://raw.githubusercontent.com/saumyawasana1995-ui/NilanaVPS/main/install-panel.sh
+sudo bash install-panel.sh
+```
 
-Private mode: `ssh -L PORT:127.0.0.1:PORT root@SERVER_IP`, then open http://127.0.0.1:PORT.
-Public mode: open https://SERVER_IP:PORT and also allow that TCP port in your cloud firewall.
+The default panel mode is private: it listens on `127.0.0.1` and is reachable only through an SSH tunnel. The installer prints the port and tunnel command when it finishes.
 
-## Upgrade an existing panel (v1.1.0)
+### Private access (recommended)
 
-Keep both scripts in one folder and run, as root:
+Use the SSH tunnel command printed by the installer. The general format is:
 
-    bash install-vless.sh --update     # network fix + tuning (optional but recommended)
-    bash install-panel.sh              # keeps your password, port and users
+```bash
+ssh -L PANEL_PORT:127.0.0.1:PANEL_PORT ubuntu@SERVER_IP
+```
 
-## Update tab (new)
+Keep that SSH session open, then visit `http://127.0.0.1:PANEL_PORT` in your browser. Replace `PANEL_PORT` and `SERVER_IP` with the values for your server. Use your actual SSH account name if it is not `ubuntu`.
 
-Shows how many system packages are waiting (and how many are security updates), the installed and newest Xray
-version, and has one button that can:
+### Public HTTPS access
 
-- **System packages (apt):** refreshes the package lists and installs updates. Nothing is removed. Config files you
-  changed are kept. A half-finished earlier install is repaired and retried once.
-- **Xray core:** downloads the newest release, verifies its checksum, restarts the VPN service (users reconnect).
-- **Restart afterwards if needed:** only if the updates ask for a restart (new kernel). It starts 1 minute after the
-  update ends; cancel on the server with `shutdown -c`.
+To expose the panel directly, use HTTPS with a self-signed certificate and choose a high port:
 
-The update runs as its own system job, so it keeps going if you close the page or the panel restarts. Live output and
-a "Last update" report stay on the page. Refuses to start with less than 300 MB free disk. Log: `/var/lib/nilana-panel/update.log`.
-Services are not restarted behind your back; if a restart is needed you get a "Restart now" banner.
+```bash
+sudo bash install-panel.sh --public --port 8443
+```
 
-## What was fixed in v1.1.0
+Open `https://SERVER_IP:8443`. A self-signed certificate causes a browser warning. You must also allow the chosen TCP port in your cloud firewall/security group; the installer can configure the server firewall but cannot configure the provider firewall.
 
-- **Password box losing letters:** the page refreshed itself every 3 seconds, even on the sign-in screen. Each refresh
-  got "not signed in" and cleared the box while you typed. Now it refreshes only while signed in, and never twice at once.
-- Sign-in is a real form (Enter, phone "Go" key and password managers work), with a Show/Hide button and a Caps Lock hint.
-  Fields use 16 px text so iPhones no longer zoom in.
-- Clear messages instead of "Failed to fetch"; requests time out instead of hanging.
+For a trusted Let's Encrypt certificate, point a DNS A record at the VPS, make sure TCP port 80 is available and permitted, then run:
 
-## Errors and debugging
+```bash
+sudo bash install-panel.sh --domain panel.example.com --email you@example.com
+```
 
-- Every server error shows a short reference (for example `ref 3fa91c`); the full traceback with that reference is in
-  `journalctl -u nilana-panel`.
-- Errors inside the web page are reported to the same journal (`browser error: ...`).
-- Background-thread crashes and hard crashes are logged (Python faulthandler).
-- The service uses a systemd watchdog: it asks its own web server for `/api/me` every 10 s and tells systemd it is alive.
-  If the panel ever hangs (not just crashes), systemd restarts it within about a minute.
+The panel uses TCP 8443 by default in domain mode. The A record must resolve to this VPS, and TCP 8443 must be permitted in the cloud firewall. Port 80 is used for certificate issuance and renewal.
 
-## Maintenance tab
+### Installer options
 
-- **Scheduled reboot:** daily at the time you choose (default 00:00). Uses a systemd timer, so it survives reboots.
-  It never reboots twice in a row (skipped if the server booted less than 10 minutes ago).
-- **Auto cleanup:** daily or every Sunday: apt cache, unused packages, old logs and journal, crash dumps,
-  and optionally users expired for more than N days (locked users are never deleted). "Run cleanup now" and a last-run report are included.
-- **Timezone:** schedules use the server clock. Set it to Asia/Colombo so "midnight" means Sri Lanka midnight.
+```text
+--public               Listen publicly over HTTPS using a self-signed certificate
+--port PORT            Select a panel TCP port (1024-65535; port 443 is reserved for VLESS)
+--domain HOSTNAME      Configure public HTTPS with Let's Encrypt (default panel port: 8443)
+--email ADDRESS        Contact email for Let's Encrypt
+--password PASSWORD    Set the initial panel password (at least 8 characters)
+--uninstall            Remove the panel without removing VLESS
+--help                 Show installer options
+```
 
-## Manage
+If no initial password is specified, the installer generates one and prints it at the end. Save it securely and change it after signing in. Re-running the installer preserves the current panel password and port unless a new port is specified.
 
-    nilana-panel passwd      # reset the panel password
-    nilana-panel info        # port / mode
-    systemctl status nilana-panel
-    bash install-panel.sh --uninstall
+## Upgrade
 
-## Security
+Download the current scripts into the same directory and run:
 
-Password login (PBKDF2), HttpOnly + SameSite=Strict session cookie (Secure in HTTPS mode), 12 h sessions,
-5 wrong passwords lock sign-in for 5 min, CSRF header + Origin check, strict Content-Security-Policy.
+```bash
+sudo bash install-vless.sh --update
+sudo bash install-panel.sh
+```
+
+The panel installer updates the VLESS installation when needed to add the traffic statistics API. Existing VLESS users and panel password are retained.
+
+## Manage and configure
+
+```bash
+nilana-panel info                 # show panel bind mode, TLS and port
+nilana-panel passwd               # set a new panel password
+systemctl status nilana-panel
+journalctl -u nilana-panel -n 50 --no-pager
+sudo bash install-panel.sh --uninstall
+```
+
+The web panel's Settings and Maintenance pages configure the panel password, timezone, scheduled reboot and cleanup. For a forgotten password, run `nilana-panel passwd` as root. The panel can also update system packages and Xray; review update status and logs in the Update page.
+
+## Security notes
+
+- Private mode is recommended. For remote use, an SSH tunnel avoids exposing the panel port publicly.
+- If using public mode, use a strong unique password, HTTPS, and restrict the cloud firewall source range to trusted addresses where practical.
+- Domain mode requires a DNS A record pointing to this server, TCP 80 reachable for Let's Encrypt, and TCP 8443 (or your selected panel port) allowed for browser access.
+- Never expose the local Xray statistics API (`127.0.0.1:10085`) to the public internet.
+- The panel uses password hashing, session cookies, login throttling, request-origin checks and a restrictive Content Security Policy.
