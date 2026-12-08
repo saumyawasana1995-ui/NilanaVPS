@@ -85,7 +85,7 @@ journalctl -u nilana-panel -n 50 --no-pager
 sudo bash install-panel.sh --uninstall
 ```
 
-The web panel's Settings and Maintenance pages configure the panel password, timezone, scheduled reboot and cleanup. For a forgotten password, run `nilana-panel passwd` as root. The panel can also update system packages and Xray; review update status and logs in the Update page.
+The web panel's Settings and Maintenance pages configure the panel password, timezone, scheduled reboot and cleanup. The scheduled reboot can install all OS (apt) updates first (Maintenance > Scheduled reboot > *Install all OS updates just before rebooting*, on by default); if the update fails or the network is down, the reboot still happens. The result is shown in the Update tab (*Last update*). For a forgotten password, run `nilana-panel passwd` as root. The panel can also update system packages and Xray; review update status and logs in the Update page.
 
 ## Security notes
 

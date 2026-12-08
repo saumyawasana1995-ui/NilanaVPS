@@ -15,7 +15,7 @@
 # =============================================================================
 set -uo pipefail
 
-NILANA_VERSION="2.3.0"
+NILANA_VERSION="2.4.0"
 
 # ----------------------------------------------------------------- settings
 SSH_PORT=22
@@ -909,6 +909,7 @@ PUBIP=${PUBIP:-$(hostname -I 2>/dev/null | awk '{print $1}')}
 SSH_PORT=${SSH_PORT:-22}
 DROPBEAR_PORTS=${DROPBEAR_PORTS:-"442 555"}
 STUNNEL_PORTS=${STUNNEL_PORTS:-"443 445"}
+SQUID_ENABLED=${SQUID_ENABLED:-1}
 [ "$SQUID_ENABLED" = 1 ] && SQUID_PORTS=${SQUID_PORTS:-"3128 8000 8080"} || SQUID_PORTS=""
 UDPGW_PORT=${UDPGW_PORT:-7300}
 MARK="NilanaVPS"
@@ -1280,6 +1281,25 @@ reboot_state() {
   systemctl is-enabled --quiet nilana-reboot.timer 2>/dev/null && echo "${CG}ON $(reboot_time)${C0}" || echo "${CR}OFF${C0}"
 }
 
+autoupdate_state() {
+  [ -e /etc/nilana/autoupdate.off ] && echo "${CR}OFF${C0}" || echo "${CG}ON${C0}"
+}
+
+autoupdate_toggle() {
+  if [ -e /etc/nilana/autoupdate.off ]; then
+    rm -f /etc/nilana/autoupdate.off; ok "Auto OS update before reboot: ON"
+  else
+    touch /etc/nilana/autoupdate.off; ok "Auto OS update before reboot: OFF"
+  fi
+}
+
+update_os_now() {
+  [ -x /usr/local/sbin/nilana-autoupdate ] || { bad "nilana-autoupdate is missing - run: menu update"; return; }
+  echo " Updating the operating system (this can take a few minutes) ..."
+  /usr/local/sbin/nilana-autoupdate --now
+  [ -e /var/run/reboot-required ] && echo " A reboot is needed to finish: sudo reboot"
+}
+
 cleanup_toggle() {
   if [ ! -f /etc/systemd/system/nilana-cleanup.timer ]; then bad "Clean-up timer is missing - run: menu update"; return; fi
   if systemctl is-enabled --quiet nilana-cleanup.timer 2>/dev/null; then
@@ -1297,8 +1317,10 @@ cleanup_now() {
 
 reboot_menu() {
   local c t
-  line; printf ' Auto reboot: %s     server time: %s (%s)\n' "$(reboot_state)" "$(date +%H:%M)" "$(date +%Z)"; line
-  echo " 1) Turn ON / OFF"; echo " 2) Change reboot time"; echo " 3) Back"; line
+  line; printf ' Auto reboot: %s     server time: %s (%s)\n' "$(reboot_state)" "$(date +%H:%M)" "$(date +%Z)"
+  printf ' Auto OS update before the reboot: %s\n' "$(autoupdate_state)"; line
+  echo " 1) Turn reboot ON / OFF"; echo " 2) Change reboot time"
+  echo " 3) Auto OS update before reboot ON / OFF"; echo " 4) Update OS now"; echo " 5) Back"; line
   read -rp " Choice: " c
   case $c in
     1) if [ ! -f /etc/systemd/system/nilana-reboot.timer ]; then bad "Reboot timer is missing - run: menu update"; return; fi
@@ -1314,6 +1336,8 @@ reboot_menu() {
        systemctl daemon-reload
        systemctl is-enabled --quiet nilana-reboot.timer 2>/dev/null && systemctl restart nilana-reboot.timer
        ok "Reboot time set to $t ($(date +%Z))." ;;
+    3) autoupdate_toggle ;;
+    4) update_os_now ;;
     *) return ;;
   esac
 }
@@ -1446,6 +1470,63 @@ AccuracySec=1s
 [Install]
 WantedBy=timers.target
 EOF
+# ---- automatic OS update (runs right before the scheduled reboot)
+cat >/usr/local/sbin/nilana-autoupdate.new <<'__NILANA_AUTOUPDATE__'
+#!/usr/bin/env bash
+# Nilana VPS - automatic OS update.
+#   Runs by itself just before the scheduled reboot (nilana-reboot.service), and by hand:
+#     nilana-autoupdate --now     (menu -> 24 -> Update OS now)
+#   It refreshes the package lists, installs every available update (apt, plus snaps when snapd exists),
+#   keeps your existing config files, repairs an interrupted dpkg and never stops the reboot if it fails.
+#   Switch it off with: touch /etc/nilana/autoupdate.off      (menu -> 24 -> Auto OS update ON/OFF)
+#   Log: /var/log/nilana-update.log
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 APT_LISTCHANGES_FRONTEND=none LC_ALL=C
+LOG=/var/log/nilana-update.log
+FORCE=0; [ "${1:-}" = "--now" ] && FORCE=1
+[ "$(id -u)" -eq 0 ] || { echo "Please run as root"; exit 1; }
+if [ "$FORCE" -eq 0 ] && [ -e /etc/nilana/autoupdate.off ]; then echo "Auto OS update is OFF - skipped"; exit 0; fi
+exec 9>/run/nilana-autoupdate.lock
+flock -n 9 || { echo "Another OS update is already running - skipped"; exit 0; }
+
+APT=(apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+     -o DPkg::Lock::Timeout=300 -o Acquire::Retries=3)
+
+free_mb() { df -Pm / | awk 'NR==2{print $4}'; }
+
+main() {
+  local pending left
+  echo "== $(date '+%F %T') OS update"
+  if [ "$(free_mb)" -lt 300 ]; then
+    echo "low disk space ($(free_mb) MB free) - running clean-up first"
+    [ -x /usr/local/sbin/nilana-cleanup ] && /usr/local/sbin/nilana-cleanup >/dev/null 2>&1
+  fi
+  if [ "$(free_mb)" -lt 300 ]; then echo "SKIPPED: only $(free_mb) MB free on /"; return; fi
+
+  if ! "${APT[@]}" update; then
+    echo "SKIPPED: the package lists could not be refreshed (network or mirror problem)"; return
+  fi
+  pending=$(apt-get -s --with-new-pkgs upgrade 2>/dev/null | grep -c '^Inst ')
+  echo "updates available: $pending"
+  if [ "$pending" -gt 0 ]; then
+    if ! "${APT[@]}" --with-new-pkgs upgrade; then
+      echo "upgrade failed - repairing an interrupted install and trying once more"
+      dpkg --configure -a --force-confdef --force-confold
+      "${APT[@]}" -f install
+      "${APT[@]}" --with-new-pkgs upgrade || { echo "FAILED: apt upgrade did not finish (see above)"; return; }
+    fi
+    left=$(apt-get -s --with-new-pkgs upgrade 2>/dev/null | grep -c '^Inst ')
+    echo "installed: $((pending - left)) of $pending   (still waiting: $left)"
+  fi
+  if command -v snap >/dev/null 2>&1; then timeout 600 snap refresh 2>&1 | tail -n 5; fi
+  if [ -e /var/run/reboot-required ]; then echo "a reboot is needed to finish the update"; else echo "no reboot needed for these updates"; fi
+  echo "done"
+}
+
+main 2>&1 | tee -a "$LOG"
+if [ "$(stat -c%s "$LOG" 2>/dev/null || echo 0)" -gt 300000 ]; then tail -n 300 "$LOG" >"$LOG.tmp" && mv -f "$LOG.tmp" "$LOG"; fi
+exit 0
+__NILANA_AUTOUPDATE__
+chmod 755 /usr/local/sbin/nilana-autoupdate.new && mv -f /usr/local/sbin/nilana-autoupdate.new /usr/local/sbin/nilana-autoupdate
 # ---- housekeeping: daily clean-up + nightly reboot
 # (unit files are only created once, so changes made in the menu survive updates)
 cat >/usr/local/sbin/nilana-cleanup.new <<'__NILANA_CLEANUP__'
@@ -1502,17 +1583,22 @@ Persistent=true
 WantedBy=timers.target
 EOF
 fi
-if [ ! -f /etc/systemd/system/nilana-reboot.timer ]; then
-  REBOOT_NEW=1
-  cat >/etc/systemd/system/nilana-reboot.service <<'EOF'
+# the reboot service is rewritten on every install/update so older installs also get the OS-update step;
+# the timer (time + ON/OFF) is only created once, so your choice survives updates
+cat >/etc/systemd/system/nilana-reboot.service <<'EOF'
 [Unit]
-Description=Nilana VPS - clean-up and scheduled reboot
+Description=Nilana VPS - OS update, clean-up and scheduled reboot
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=oneshot
+ExecStart=-/usr/bin/timeout 3300 /usr/local/sbin/nilana-autoupdate
 ExecStart=-/usr/local/sbin/nilana-cleanup
 ExecStart=/usr/bin/systemctl reboot
 EOF
+if [ ! -f /etc/systemd/system/nilana-reboot.timer ]; then
+  REBOOT_NEW=1
   cat >/etc/systemd/system/nilana-reboot.timer <<EOF
 [Unit]
 Description=Nilana VPS - daily reboot at $REBOOT_TIME
@@ -1622,7 +1708,7 @@ printf '  %sStunnel SSL%s : %s\n' "$B" "$N" "$(printf '%s ' "${STUNNEL_MAP[@]%%:
 if [ "$SQUID_ON" -eq 1 ]; then printf '  %sSquid%s       : %s\n' "$B" "$N" "${SQUID_PORTS[*]}"; else printf '  %sSquid%s       : not installed\n' "$B" "$N"; fi
 printf '  %sBadVPN UDPGW%s: %s:%s\n' "$B" "$N" "$UDPGW_LISTEN" "$UDPGW_PORT"
 if systemctl is-enabled --quiet nilana-reboot.timer 2>/dev/null; then
-  RB="reboot every night at $(sed -n 's/^OnCalendar=\*-\*-\* \([0-9:]*\):00$/\1/p' /etc/systemd/system/nilana-reboot.timer | head -n1) ($(date +%Z))"
+  RB="reboot every night at $(sed -n 's/^OnCalendar=\*-\*-\* \([0-9:]*\):00$/\1/p' /etc/systemd/system/nilana-reboot.timer | head -n1) ($(date +%Z)) - OS updates are installed first"
 else RB="auto-reboot is OFF"; fi
 printf '  %sProfile%s     : %s\n' "$B" "$N" "$([ "$LITE" -eq 1 ] && echo 'LITE (low RAM / CPU)' || echo 'Full')"
 free -m | awk -v b="$B" -v n="$N" 'NR==2{printf "  %sRAM in use%s  : %d / %d MB\n", b, n, $3, $2} NR==3 && $2>0{printf "  %sSwap%s        : %d / %d MB\n", b, n, $3, $2}'

@@ -100,7 +100,7 @@ Add `--no-squid` on very small servers (saves ~26 MB and ports 3128/8000/8080). 
 | Unused system services | untouched | ModemManager, udisks2, packagekit, fwupd, motd-news turned off (`systemctl unmask <name>` to undo) |
 | Multi-login check interval | 10 s | 30 s |
 | Domain option, speedtest-cli | yes | not installed / hidden |
-| Everything else (all ports, users, banner, expiry, clean-up, reboot, repair, update, uninstall) | yes | yes |
+| Everything else (all ports, users, banner, expiry, clean-up, OS update + reboot, repair, update, uninstall) | yes | yes |
 
 Measured memory of the daemons (Ubuntu 24.04, x86): Dropbear 2.8 MB · Stunnel 8.6 MB · BadVPN 1.9 MB ·
 Squid 26 MB → about **40 MB for the whole tunnel stack**, ~14 MB without Squid. The menu's session tool uses
@@ -134,9 +134,16 @@ Shortcuts: `menu update` · `menu uninstall` · `menu repair` · `menu domain` �
   (3 days / 100 MB), deletes rotated logs older than 7 days, empties single logs over 50 MB, deletes temp files
   untouched for 3 days and drops the page cache. It never touches user accounts or configuration. Log:
   `/var/log/nilana-cleanup.log`. Run it manually with menu → 23.
-* **Auto reboot** (default **ON, every night at 00:00** server time, Asia/Colombo): runs the clean-up and then
-  reboots. All tunnels drop for about a minute, then every service starts again by itself. Turn it off or change the
-  time in menu → 24 (or install with `--no-reboot`). Your choice survives script updates.
+* **Auto reboot** (default **ON, every night at 00:00** server time, Asia/Colombo): first installs all available OS
+  updates (`nilana-autoupdate`), then runs the clean-up and reboots. All tunnels drop for about a minute, then every
+  service starts again by itself. Turn it off or change the time in menu -> 24 (or install with `--no-reboot`).
+  Your choice survives script updates.
+* **Auto OS update before reboot** (default **ON**): `nilana-autoupdate` refreshes the package lists, installs every
+  available apt update (`apt-get upgrade --with-new-pkgs`, so new kernels are included; plus `snap refresh` when snapd
+  exists), keeps your existing config files, repairs an interrupted dpkg once and retries. If the network, mirror or
+  disk is a problem the update is skipped and the reboot still happens. It never does a release upgrade
+  (e.g. 22.04 -> 24.04). Log: `/var/log/nilana-update.log`. Switch it off in menu -> 24 -> *3*, or run it right now
+  with menu -> 24 -> *4) Update OS now* (or `sudo nilana-autoupdate --now`).
 * **Set / Change Domain** stores your domain, checks that it really resolves to this VPS, shows it as the
   *Host* on every account card and re-issues the Stunnel certificate for that name (CN + SAN). Squid already
   accepts the domain, because it only checks that the destination is this server.
