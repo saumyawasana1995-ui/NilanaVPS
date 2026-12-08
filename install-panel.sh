@@ -1762,7 +1762,7 @@ def autofix_loop():
 # When the rule based Auto-Fix cannot solve a "bad" problem, Gemini reads the (redacted) log and findings and picks
 # fixes. Safety: Gemini may ONLY return ids from the allow-list below; it can never run its own commands.
 AI_KEY_PATH = os.path.join(PANEL_DIR, "ai.key")
-AI_KEY_RE = re.compile(r"^[A-Za-z0-9_\-]{20,100}$")
+AI_KEY_RE = re.compile(r"^[A-Za-z0-9_.~\-]{20,300}$")   # letters, digits and _ . ~ - only: no spaces/newlines, so no header injection
 AI_MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.\-]{2,60}$")
 AI_DEFAULT_MODEL = "gemini-2.5-flash"
 AI_STATE = {"last": None, "calls": [], "seen": {}}
@@ -1931,7 +1931,7 @@ def act_ai_settings(body):
     key = str(body.get("key", "")).strip()
     if key:
         if not AI_KEY_RE.match(key):
-            raise ApiError("That does not look like a Gemini API key")
+            raise ApiError("The key may only contain letters, digits and _ . - and be 20-300 characters (no spaces). Copy it again without extra characters.")
         atomic_write(AI_KEY_PATH, key + "\n", 0o600)
     if "enabled" in body:
         c["enabled"] = bool(body["enabled"])
