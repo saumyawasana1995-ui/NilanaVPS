@@ -94,3 +94,18 @@ The web panel's Settings and Maintenance pages configure the panel password, tim
 - Domain mode requires a DNS A record pointing to this server, TCP 80 reachable for Let's Encrypt, and TCP 8443 (or your selected panel port) allowed for browser access.
 - Never expose the local Xray statistics API (`127.0.0.1:10085`) to the public internet.
 - The panel uses password hashing, session cookies, login throttling, request-origin checks and a restrictive Content Security Policy.
+
+## Auto-Fix (Server tab)
+Scans the VLESS service log (last 10 min) and the running services every time you open the Server tab, and lists problems with a one-click fix:
+port 443 taken by another program (Stunnel is freed automatically), invalid Xray config (rebuilt and tested), service down or not listening,
+missing firewall rule, DNS or internet down, full disk, failed Nilana services. Switch "Fix automatically" on to let the panel apply the
+safe fixes itself every minute (max 3 tries per fix per hour; history is shown under "Recent fixes"). Programs such as nginx are never
+stopped automatically - you get a button that asks first. Update an existing panel with `bash install-panel.sh` again.
+
+### Gemini AI helper (optional)
+Server tab > Auto-Fix > "Gemini AI helper" > paste a Gemini API key. The key is stored only in /etc/nilana-panel/ai.key (mode 600).
+When a serious problem is not solved by the built-in rules, the panel sends Gemini the findings, service states and the last log lines
+(UUIDs, links, IPs, passwords and keys are masked first) and applies the fixes Gemini chooses - but only from the fixed allow-list
+(restart, rebuild config, free port, firewall, cleanup, DNS, network repair, reset a Nilana unit). Gemini can never run its own commands,
+and "stop the program using the port" always needs your click. Limits: 6 Gemini calls per hour, same problem at most every 10 minutes.
+Switch "Auto" off to disable it, or "Remove key" to delete the key.
