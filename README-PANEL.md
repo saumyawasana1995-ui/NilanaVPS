@@ -75,6 +75,17 @@ sudo bash install-panel.sh
 
 The panel installer updates the VLESS installation when needed to add the traffic statistics API. Existing VLESS users and panel password are retained.
 
+## Performance tab (low RAM and updates)
+
+Built for small servers such as a 1 GB Oracle VPS. Every switch is reversible and the memory card shows the effect live.
+
+- **Apply recommended setup**: compressed RAM swap (zram, with a swap file as fallback), log size limit, memory tuning and stopping services a VPN server does not need.
+- **Compressed RAM swap / Swap file / Limit log size / Memory tuning**: individual switches.
+- **Stop unneeded background services**: Modem Manager, udisks2, PackageKit, fwupd, apport and the login news timers.
+- **Stop snap and Oracle Cloud Agent**: frees the most memory on Oracle images. The Oracle console then loses monitoring, Bastion and Run Command. SSH and the VPN keep working.
+- **Stop automatic Ubuntu updates**: masks the apt daily timers and unattended-upgrades and sets apt to never refresh by itself. The scheduled reboot in Maintenance then skips its OS update step. Manual updates from the Update tab still work.
+- **Keep the current kernel**: holds kernel packages so even a manual update cannot replace the kernel.
+
 ## Manage and configure
 
 ```bash
